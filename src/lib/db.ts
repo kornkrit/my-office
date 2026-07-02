@@ -1,0 +1,472 @@
+import Database from "better-sqlite3";
+import path from "path";
+import { randomUUID } from "crypto";
+import { Job, AgentDefinition, Feature, Directive } from "@/types";
+import { SEED_AGENTS } from "./agents";
+
+const DB_PATH = path.join(process.cwd(), "data", "jobs.db");
+
+let db: Database.Database | null = null;
+
+function migrateIfNeeded(database: Database.Database): void {
+  const columns = database
+    .prepare("PRAGMA table_info(jobs)")
+    .all() as Array<{ name: string }>;
+  const columnNames = new Set(columns.map((c) => c.name));
+
+  if (columnNames.has("agentType")) {
+    // Migrate v1 schema (agentType/project) → v2 (agentRole/companyId)
+    database.exec(`
+      CREATE TABLE jobs_v2 (
+        id TEXT PRIMARY KEY,
+        agentRole TEXT NOT NULL,
+        companyId TEXT NOT NULL DEFAULT 'proterate',
+        title TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        output TEXT NOT NULL DEFAULT '',
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL
+      );
+      INSERT INTO jobs_v2 (id, agentRole, companyId, title, prompt, status, output, createdAt, updatedAt)
+        SELECT id, agentType, 'proterate', title, prompt, status, output, createdAt, updatedAt FROM jobs;
+      DROP TABLE jobs;
+      ALTER TABLE jobs_v2 RENAME TO jobs;
+    `);
+  }
+}
+
+function migrateAgentsIfNeeded(database: Database.Database): void {
+  const columns = database
+    .prepare("PRAGMA table_info(agents)")
+    .all() as Array<{ name: string }>;
+  if (!columns.some((c) => c.name === "workspacePath")) {
+    database.exec(`ALTER TABLE agents ADD COLUMN workspacePath TEXT`);
+  }
+}
+
+function migrateJobsFeatureColumnsIfNeeded(database: Database.Database): void {
+  const columns = database
+    .prepare("PRAGMA table_info(jobs)")
+    .all() as Array<{ name: string }>;
+  const columnNames = new Set(columns.map((c) => c.name));
+  if (!columnNames.has("featureId")) {
+    database.exec(`ALTER TABLE jobs ADD COLUMN featureId TEXT`);
+  }
+  if (!columnNames.has("stageName")) {
+    database.exec(`ALTER TABLE jobs ADD COLUMN stageName TEXT`);
+  }
+}
+
+function migrateJobsDirectiveColumnsIfNeeded(database: Database.Database): void {
+  const columns = database
+    .prepare("PRAGMA table_info(jobs)")
+    .all() as Array<{ name: string }>;
+  const columnNames = new Set(columns.map((c) => c.name));
+  if (!columnNames.has("directiveId")) {
+    database.exec(`ALTER TABLE jobs ADD COLUMN directiveId TEXT`);
+  }
+  if (!columnNames.has("directiveRole")) {
+    database.exec(`ALTER TABLE jobs ADD COLUMN directiveRole TEXT`);
+  }
+  if (!columnNames.has("directiveTaskId")) {
+    database.exec(`ALTER TABLE jobs ADD COLUMN directiveTaskId TEXT`);
+  }
+}
+
+function seedAgentsIfEmpty(database: Database.Database): void {
+  const { count } = database.prepare("SELECT COUNT(*) as count FROM agents").get() as { count: number };
+  if (count > 0) return;
+
+  const now = new Date().toISOString();
+  const insert = database.prepare(
+    `INSERT INTO agents (id, role, companyId, department, name, description, icon, color, systemPrompt, placeholder, workspacePath, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const insertAll = database.transaction(() => {
+    for (const seed of SEED_AGENTS) {
+      insert.run(
+        randomUUID(),
+        seed.role,
+        seed.companyId,
+        seed.department,
+        seed.name,
+        seed.description,
+        seed.icon,
+        seed.color,
+        seed.systemPrompt,
+        seed.placeholder,
+        seed.workspacePath ?? null,
+        now,
+        now
+      );
+    }
+  });
+  insertAll();
+}
+
+// Backfills SEED_AGENTS entries added after first run (e.g. po/ux/qa) into
+// existing installs, without touching agents the user has already customized.
+function seedMissingAgents(database: Database.Database): void {
+  const existing = new Set(
+    (database.prepare("SELECT companyId, role FROM agents").all() as Array<{ companyId: string; role: string }>).map(
+      (a) => `${a.companyId}:${a.role}`
+    )
+  );
+  const missing = SEED_AGENTS.filter((seed) => !existing.has(`${seed.companyId}:${seed.role}`));
+  if (missing.length === 0) return;
+
+  const now = new Date().toISOString();
+  const insert = database.prepare(
+    `INSERT INTO agents (id, role, companyId, department, name, description, icon, color, systemPrompt, placeholder, workspacePath, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const insertAll = database.transaction(() => {
+    for (const seed of missing) {
+      insert.run(
+        randomUUID(),
+        seed.role,
+        seed.companyId,
+        seed.department,
+        seed.name,
+        seed.description,
+        seed.icon,
+        seed.color,
+        seed.systemPrompt,
+        seed.placeholder,
+        seed.workspacePath ?? null,
+        now,
+        now
+      );
+    }
+  });
+  insertAll();
+}
+
+function getDb(): Database.Database {
+  if (!db) {
+    const { mkdirSync } = require("fs");
+    mkdirSync(path.dirname(DB_PATH), { recursive: true });
+    db = new Database(DB_PATH);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS jobs (
+        id TEXT PRIMARY KEY,
+        agentRole TEXT NOT NULL,
+        companyId TEXT NOT NULL DEFAULT 'proterate',
+        title TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        output TEXT NOT NULL DEFAULT '',
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL
+      )
+    `);
+    migrateIfNeeded(db);
+    migrateJobsFeatureColumnsIfNeeded(db);
+    migrateJobsDirectiveColumnsIfNeeded(db);
+
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS features (
+        id TEXT PRIMARY KEY,
+        companyId TEXT NOT NULL,
+        title TEXT NOT NULL,
+        goal TEXT NOT NULL,
+        stagesJson TEXT NOT NULL,
+        currentStageIndex INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'in_progress',
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL
+      )
+    `);
+
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS directives (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        goal TEXT NOT NULL,
+        planJobId TEXT NOT NULL,
+        tasksJson TEXT NOT NULL DEFAULT '[]',
+        summaryJobId TEXT,
+        status TEXT NOT NULL DEFAULT 'planning',
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL
+      )
+    `);
+
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS agents (
+        id TEXT PRIMARY KEY,
+        role TEXT NOT NULL,
+        companyId TEXT NOT NULL,
+        department TEXT NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        icon TEXT NOT NULL,
+        color TEXT NOT NULL,
+        systemPrompt TEXT NOT NULL,
+        placeholder TEXT NOT NULL,
+        workspacePath TEXT,
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL,
+        UNIQUE(companyId, role)
+      )
+    `);
+    migrateAgentsIfNeeded(db);
+    seedAgentsIfEmpty(db);
+    seedMissingAgents(db);
+  }
+  return db;
+}
+
+export function createJob(job: Job): Job {
+  const db = getDb();
+  db.prepare(
+    `INSERT INTO jobs (id, agentRole, companyId, title, prompt, status, output, createdAt, updatedAt, featureId, stageName, directiveId, directiveRole, directiveTaskId)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    job.id,
+    job.agentRole,
+    job.companyId,
+    job.title,
+    job.prompt,
+    job.status,
+    job.output,
+    job.createdAt,
+    job.updatedAt,
+    job.featureId ?? null,
+    job.stageName ?? null,
+    job.directiveId ?? null,
+    job.directiveRole ?? null,
+    job.directiveTaskId ?? null
+  );
+  return job;
+}
+
+export function getJob(id: string): Job | undefined {
+  const db = getDb();
+  return db.prepare("SELECT * FROM jobs WHERE id = ?").get(id) as Job | undefined;
+}
+
+export function listJobs(): Job[] {
+  const db = getDb();
+  return db.prepare("SELECT * FROM jobs ORDER BY createdAt DESC").all() as Job[];
+}
+
+export function updateJob(id: string, fields: Partial<Job>): void {
+  const db = getDb();
+  const updates = Object.entries(fields)
+    .map(([k]) => `${k} = ?`)
+    .join(", ");
+  const values = [...Object.values(fields), new Date().toISOString(), id];
+  db.prepare(`UPDATE jobs SET ${updates}, updatedAt = ? WHERE id = ?`).run(...values);
+}
+
+export function deleteJob(id: string): void {
+  const db = getDb();
+  db.prepare("DELETE FROM jobs WHERE id = ?").run(id);
+}
+
+export function listAgents(): AgentDefinition[] {
+  const db = getDb();
+  return db.prepare("SELECT * FROM agents ORDER BY companyId, createdAt").all() as AgentDefinition[];
+}
+
+export function listAgentsByCompany(companyId: string): AgentDefinition[] {
+  const db = getDb();
+  return db
+    .prepare("SELECT * FROM agents WHERE companyId = ? ORDER BY createdAt")
+    .all(companyId) as AgentDefinition[];
+}
+
+export function getAgentById(id: string): AgentDefinition | undefined {
+  const db = getDb();
+  return db.prepare("SELECT * FROM agents WHERE id = ?").get(id) as AgentDefinition | undefined;
+}
+
+export function getAgentByCompanyRole(companyId: string, role: string): AgentDefinition | undefined {
+  const db = getDb();
+  return db
+    .prepare("SELECT * FROM agents WHERE companyId = ? AND role = ?")
+    .get(companyId, role) as AgentDefinition | undefined;
+}
+
+export type NewAgent = Omit<AgentDefinition, "id" | "createdAt" | "updatedAt">;
+
+export function createAgent(data: NewAgent): AgentDefinition {
+  const db = getDb();
+  const id = randomUUID();
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO agents (id, role, companyId, department, name, description, icon, color, systemPrompt, placeholder, workspacePath, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    data.role,
+    data.companyId,
+    data.department,
+    data.name,
+    data.description,
+    data.icon,
+    data.color,
+    data.systemPrompt,
+    data.placeholder,
+    data.workspacePath ?? null,
+    now,
+    now
+  );
+  return { ...data, id, createdAt: now, updatedAt: now };
+}
+
+export function updateAgent(id: string, fields: Partial<NewAgent>): AgentDefinition | undefined {
+  const db = getDb();
+  const updates = Object.keys(fields);
+  if (updates.length === 0) return getAgentById(id);
+  const setClause = updates.map((k) => `${k} = ?`).join(", ");
+  const values = updates.map((k) => fields[k as keyof NewAgent]);
+  db.prepare(`UPDATE agents SET ${setClause}, updatedAt = ? WHERE id = ?`).run(
+    ...values,
+    new Date().toISOString(),
+    id
+  );
+  return getAgentById(id);
+}
+
+export function deleteAgent(id: string): void {
+  const db = getDb();
+  db.prepare("DELETE FROM agents WHERE id = ?").run(id);
+}
+
+type FeatureRow = Omit<Feature, "stages"> & { stagesJson: string };
+
+// Stage status is read live off the linked job's current status (so
+// queued → running transitions show up without an extra write on every
+// poll); only the terminal completed/failed state is persisted by
+// advanceFeature, as a fallback if the job row is ever removed.
+function rowToFeature(row: FeatureRow): Feature {
+  const { stagesJson, ...rest } = row;
+  const stages = (JSON.parse(stagesJson) as Feature["stages"]).map((stage) => {
+    if (!stage.jobId) return stage;
+    const job = getJob(stage.jobId);
+    return job ? { ...stage, status: job.status } : stage;
+  });
+  return { ...rest, stages };
+}
+
+export function createFeature(feature: Feature): Feature {
+  const db = getDb();
+  db.prepare(
+    `INSERT INTO features (id, companyId, title, goal, stagesJson, currentStageIndex, status, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    feature.id,
+    feature.companyId,
+    feature.title,
+    feature.goal,
+    JSON.stringify(feature.stages),
+    feature.currentStageIndex,
+    feature.status,
+    feature.createdAt,
+    feature.updatedAt
+  );
+  return feature;
+}
+
+export function getFeature(id: string): Feature | undefined {
+  const db = getDb();
+  const row = db.prepare("SELECT * FROM features WHERE id = ?").get(id) as FeatureRow | undefined;
+  return row ? rowToFeature(row) : undefined;
+}
+
+export function listFeatures(): Feature[] {
+  const db = getDb();
+  const rows = db.prepare("SELECT * FROM features ORDER BY createdAt DESC").all() as FeatureRow[];
+  return rows.map(rowToFeature);
+}
+
+export function updateFeature(id: string, fields: Partial<Feature>): void {
+  const db = getDb();
+  const { stages, ...rest } = fields;
+  const columns: Record<string, unknown> = { ...rest };
+  if (stages !== undefined) columns.stagesJson = JSON.stringify(stages);
+  const keys = Object.keys(columns);
+  if (keys.length === 0) return;
+  const setClause = keys.map((k) => `${k} = ?`).join(", ");
+  const values = keys.map((k) => columns[k]);
+  db.prepare(`UPDATE features SET ${setClause}, updatedAt = ? WHERE id = ?`).run(
+    ...values,
+    new Date().toISOString(),
+    id
+  );
+}
+
+export function deleteFeature(id: string): void {
+  const db = getDb();
+  db.prepare("DELETE FROM features WHERE id = ?").run(id);
+}
+
+type DirectiveRow = Omit<Directive, "tasks"> & { tasksJson: string };
+
+// Task status is read live off the linked job's current status, mirroring
+// rowToFeature above — only the terminal completed/failed state is persisted
+// by advanceDirective, as a fallback if the job row is ever removed.
+function rowToDirective(row: DirectiveRow): Directive {
+  const { tasksJson, summaryJobId, ...rest } = row;
+  const tasks = (JSON.parse(tasksJson) as Directive["tasks"]).map((task) => {
+    if (!task.jobId) return task;
+    const job = getJob(task.jobId);
+    return job ? { ...task, status: job.status } : task;
+  });
+  return { ...rest, summaryJobId: summaryJobId ?? undefined, tasks };
+}
+
+export function createDirective(directive: Directive): Directive {
+  const db = getDb();
+  db.prepare(
+    `INSERT INTO directives (id, title, goal, planJobId, tasksJson, summaryJobId, status, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    directive.id,
+    directive.title,
+    directive.goal,
+    directive.planJobId,
+    JSON.stringify(directive.tasks),
+    directive.summaryJobId ?? null,
+    directive.status,
+    directive.createdAt,
+    directive.updatedAt
+  );
+  return directive;
+}
+
+export function getDirective(id: string): Directive | undefined {
+  const db = getDb();
+  const row = db.prepare("SELECT * FROM directives WHERE id = ?").get(id) as DirectiveRow | undefined;
+  return row ? rowToDirective(row) : undefined;
+}
+
+export function listDirectives(): Directive[] {
+  const db = getDb();
+  const rows = db.prepare("SELECT * FROM directives ORDER BY createdAt DESC").all() as DirectiveRow[];
+  return rows.map(rowToDirective);
+}
+
+export function updateDirective(id: string, fields: Partial<Directive>): void {
+  const db = getDb();
+  const { tasks, ...rest } = fields;
+  const columns: Record<string, unknown> = { ...rest };
+  if (tasks !== undefined) columns.tasksJson = JSON.stringify(tasks);
+  const keys = Object.keys(columns);
+  if (keys.length === 0) return;
+  const setClause = keys.map((k) => `${k} = ?`).join(", ");
+  const values = keys.map((k) => columns[k]);
+  db.prepare(`UPDATE directives SET ${setClause}, updatedAt = ? WHERE id = ?`).run(
+    ...values,
+    new Date().toISOString(),
+    id
+  );
+}
+
+export function deleteDirective(id: string): void {
+  const db = getDb();
+  db.prepare("DELETE FROM directives WHERE id = ?").run(id);
+}

@@ -24,3 +24,44 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+@keyframes typing-bounce {
+  0%, 100% { transform: translateY(0px); }
+  50%       { transform: translateY(-3px); }
+}
+
+@keyframes breathe {
+  0%   { transform: translate(0px, 0px) rotate(0deg); }
+  25%  { transform: translate(-1px, -2px) rotate(-2deg); }
+  50%  { transform: translate(0px, -4px) rotate(0deg); }
+  75%  { transform: translate(1px, -2px) rotate(2deg); }
+  100% { transform: translate(0px, 0px) rotate(0deg); }
+}
+
+@keyframes pulse-ring {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.4; }
+}
+
+@keyframes walk-bounce {
+  0%, 100% { transform: translateY(0px); }
+  50%       { transform: translateY(-2px); }
+}
+
+.char-typing {
+  animation: typing-bounce 0.5s ease-in-out infinite;
+}
+
+.char-idle {
+  animation: breathe 2.8s ease-in-out infinite;
+  transform-origin: bottom center;
+}
+
+.char-walking {
+  animation: walk-bounce 0.35s ease-in-out infinite;
+  transform-origin: bottom center;
+}
+
+.pulse-dot {
+  animation: pulse-ring 1.2s ease-in-out infinite;
+}
