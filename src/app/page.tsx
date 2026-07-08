@@ -2,141 +2,48 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Job, CompanyId } from "@/types";
+import { Pipeline, CompanyId } from "@/types";
 import { COMPANIES } from "@/lib/agents";
-import NewJobForm from "@/components/NewJobForm";
-import JobCard from "@/components/JobCard";
-import { BotIcon, RefreshCw, Building2, Users, Workflow, Crown } from "lucide-react";
+import { BotIcon, RefreshCw, Building2, Users, Workflow, Crown, ChevronRight, Clock, CheckCircle, AlertCircle } from "lucide-react";
 
 export default function Home() {
-  const [jobs, setJobs] = useState<Job[]>([]);
-  const [loadingJobs, setLoadingJobs] = useState(true);
-  const [streamingJobId, setStreamingJobId] = useState<string | null>(null);
-  const [liveOutput, setLiveOutput] = useState<string>("");
-  const [activeCompany, setActiveCompany] = useState<CompanyId | "__all__">("__all__");
+  const [pipelines, setPipelines] = useState<Pipeline[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [filterKind, setFilterKind] = useState<"all" | "directive" | "feature">("all");
 
-  const fetchJobs = useCallback(async () => {
-    const res = await fetch("/api/jobs");
+  const fetchPipelines = useCallback(async () => {
+    const res = await fetch("/api/pipelines");
     if (res.ok) {
-      const data: Job[] = await res.json();
-      setJobs(data);
+      const data: Pipeline[] = await res.json();
+      setPipelines(data);
     }
-    setLoadingJobs(false);
+    setLoading(false);
   }, []);
 
   useEffect(() => {
-    fetchJobs();
-  }, [fetchJobs]);
+    fetchPipelines();
+  }, [fetchPipelines]);
 
-  // Poll for updates when jobs are actively running
+  // Poll for updates when pipelines are actively running
   useEffect(() => {
-    const hasActive = jobs.some(
-      (j) => j.status === "running" || j.status === "queued"
+    const hasActive = pipelines.some(
+      (p) => p.status === "planning" || p.status === "in_progress" || p.status === "synthesizing"
     );
     if (!hasActive) return;
-    const interval = setInterval(fetchJobs, 3000);
+    const interval = setInterval(fetchPipelines, 3000);
     return () => clearInterval(interval);
-  }, [jobs, fetchJobs]);
-
-  function handleJobCreated(job: Job) {
-    setJobs((prev) => [job, ...prev]);
-    handleRun(job.id);
-  }
-
-  async function handleRun(id: string) {
-    if (streamingJobId) return;
-
-    setStreamingJobId(id);
-    setLiveOutput("");
-
-    setJobs((prev) =>
-      prev.map((j) => (j.id === id ? { ...j, status: "running" } : j))
-    );
-
-    const trigger = await fetch(`/api/jobs/${id}/stream`, { method: "POST" });
-    if (!trigger.ok) {
-      setStreamingJobId(null);
-      return;
-    }
-
-    const reader = trigger.body?.getReader();
-    if (!reader) return;
-
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let accumulated = "";
-
-    const pump = async () => {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-
-        for (const line of lines) {
-          if (!line.startsWith("data: ")) continue;
-          try {
-            const payload = JSON.parse(line.slice(6));
-            if (payload.text) {
-              accumulated += payload.text;
-              setLiveOutput(accumulated);
-            } else if (payload.done) {
-              setJobs((prev) =>
-                prev.map((j) =>
-                  j.id === id ? { ...j, status: "completed", output: accumulated } : j
-                )
-              );
-              setStreamingJobId(null);
-            } else if (payload.error) {
-              setJobs((prev) =>
-                prev.map((j) =>
-                  j.id === id ? { ...j, status: "failed", output: accumulated } : j
-                )
-              );
-              setStreamingJobId(null);
-            }
-          } catch {
-            // malformed SSE line, skip
-          }
-        }
-      }
-    };
-
-    pump().catch(() => {
-      setStreamingJobId(null);
-      setJobs((prev) =>
-        prev.map((j) => (j.id === id ? { ...j, status: "failed" } : j))
-      );
-    });
-  }
-
-  async function handleDelete(id: string) {
-    await fetch(`/api/jobs/${id}`, { method: "DELETE" });
-    setJobs((prev) => prev.filter((j) => j.id !== id));
-  }
-
-  async function handleStop(id: string) {
-    await fetch(`/api/jobs/${id}/stop`, { method: "POST" });
-    if (streamingJobId === id) setStreamingJobId(null);
-    setJobs((prev) =>
-      prev.map((j) => (j.id === id ? { ...j, status: "failed" } : j))
-    );
-    fetchJobs();
-  }
+  }, [pipelines, fetchPipelines]);
 
   const counts = {
-    queued: jobs.filter((j) => j.status === "queued").length,
-    running: jobs.filter((j) => j.status === "running").length,
-    completed: jobs.filter((j) => j.status === "completed").length,
-    failed: jobs.filter((j) => j.status === "failed").length,
+    directives: pipelines.filter((p) => p.kind === "directive").length,
+    features: pipelines.filter((p) => p.kind === "feature").length,
+    active: pipelines.filter((p) => ["planning", "in_progress", "synthesizing"].includes(p.status)).length,
   };
 
-  const visibleJobs =
-    activeCompany === "__all__"
-      ? jobs
-      : jobs.filter((j) => j.companyId === activeCompany);
+  const visiblePipelines =
+    filterKind === "all"
+      ? pipelines
+      : pipelines.filter((p) => p.kind === filterKind);
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -149,10 +56,9 @@ export default function Home() {
             <span className="font-semibold text-white text-lg">AI Agent Office</span>
           </div>
           <div className="flex items-center gap-6 text-sm">
-            <StatPill label="Queued" value={counts.queued} color="text-gray-400" />
-            <StatPill label="Running" value={counts.running} color="text-blue-400" />
-            <StatPill label="Done" value={counts.completed} color="text-green-400" />
-            <StatPill label="Failed" value={counts.failed} color="text-red-400" />
+            <StatPill label="Directives" value={counts.directives} color="text-purple-400" />
+            <StatPill label="Features" value={counts.features} color="text-blue-400" />
+            <StatPill label="Active" value={counts.active} color="text-yellow-400" />
             <Link
               href="/office"
               className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-gray-800 transition-colors text-sm"
@@ -181,8 +87,15 @@ export default function Home() {
               <Users size={14} />
               Agents
             </Link>
+            <Link
+              href="/jobs/create"
+              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-gray-800 transition-colors text-sm"
+              title="Manual job creation (testing only)"
+            >
+              ⚙️ Manual
+            </Link>
             <button
-              onClick={fetchJobs}
+              onClick={fetchPipelines}
               className="p-2 rounded-lg text-gray-500 hover:text-gray-300 hover:bg-gray-800 transition-colors"
               title="Refresh"
             >
@@ -192,84 +105,41 @@ export default function Home() {
         </div>
       </header>
 
-      <div className="max-w-7xl mx-auto w-full px-6 py-8 flex-1 flex gap-8">
-        <aside className="w-96 shrink-0">
-          <div className="sticky top-24">
-            <h2 className="text-sm font-semibold text-gray-400 uppercase tracking-wider mb-4">
-              New Job
-            </h2>
-            <div className="bg-gray-900 border border-gray-800 rounded-xl p-5">
-              <NewJobForm onJobCreated={handleJobCreated} />
-            </div>
-          </div>
-        </aside>
+      <div className="max-w-7xl mx-auto w-full px-6 py-8 flex-1">
+        <div className="flex items-center justify-between mb-6">
+          <h2 className="text-sm font-semibold text-gray-400 uppercase tracking-wider">
+            Active Pipelines ({visiblePipelines.length})
+          </h2>
+        </div>
 
-        <main className="flex-1 min-w-0">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-sm font-semibold text-gray-400 uppercase tracking-wider">
-              Jobs ({visibleJobs.length})
-            </h2>
-          </div>
-
-          {/* Company filter tabs */}
-          <div className="flex flex-wrap gap-2 mb-4">
+        {/* Filter tabs */}
+        <div className="flex flex-wrap gap-2 mb-6">
+          {["all", "directive", "feature"].map((kind) => (
             <button
-              onClick={() => setActiveCompany("__all__")}
-              className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
-                activeCompany === "__all__"
+              key={kind}
+              onClick={() => setFilterKind(kind as any)}
+              className={`px-3 py-1 rounded-full text-xs font-medium transition-colors capitalize ${
+                filterKind === kind
                   ? "bg-white text-gray-900"
                   : "bg-gray-800 text-gray-400 hover:text-gray-200"
               }`}
             >
-              All companies
+              {kind === "all" ? "All" : kind}
             </button>
-            {COMPANIES.map((c) => {
-              const isActive = activeCompany === c.id;
-              return (
-                <button
-                  key={c.id}
-                  onClick={() => setActiveCompany(c.id)}
-                  className="px-3 py-1 rounded-full text-xs font-medium transition-all border"
-                  style={
-                    isActive
-                      ? {
-                          background: c.color + "30",
-                          color: c.color,
-                          borderColor: c.color + "60",
-                        }
-                      : {
-                          background: c.color + "10",
-                          color: c.color + "bb",
-                          borderColor: c.color + "25",
-                        }
-                  }
-                >
-                  {c.name}
-                </button>
-              );
-            })}
-          </div>
+          ))}
+        </div>
 
-          {loadingJobs ? (
-            <div className="text-center py-20 text-gray-600">Loading...</div>
-          ) : visibleJobs.length === 0 ? (
-            <EmptyState />
-          ) : (
-            <div className="space-y-3">
-              {visibleJobs.map((job) => (
-                <JobCard
-                  key={job.id}
-                  job={job}
-                  onRun={handleRun}
-                  onDelete={handleDelete}
-                  onStop={handleStop}
-                  isStreaming={streamingJobId === job.id}
-                  liveOutput={streamingJobId === job.id ? liveOutput : undefined}
-                />
-              ))}
-            </div>
-          )}
-        </main>
+        {loading ? (
+          <div className="text-center py-20 text-gray-600">Loading...</div>
+        ) : visiblePipelines.length === 0 ? (
+          <EmptyState />
+        ) : (
+          <div className="space-y-3">
+            {visiblePipelines.map((pipeline) => (
+              <PipelineCard key={pipeline.id} pipeline={pipeline} />
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -284,12 +154,67 @@ function StatPill({ label, value, color }: { label: string; value: number; color
   );
 }
 
+function PipelineCard({ pipeline }: { pipeline: Pipeline }) {
+  const statusColor = {
+    planning: "text-yellow-400",
+    in_progress: "text-blue-400",
+    synthesizing: "text-purple-400",
+    completed: "text-green-400",
+    failed: "text-red-400",
+  }[pipeline.status] || "text-gray-400";
+
+  const statusIcon = {
+    planning: <Clock size={14} />,
+    in_progress: <Clock size={14} />,
+    synthesizing: <AlertCircle size={14} />,
+    completed: <CheckCircle size={14} />,
+    failed: <AlertCircle size={14} />,
+  }[pipeline.status] || <Clock size={14} />;
+
+  return (
+    <Link href={pipeline.kind === "directive" ? "/sirikorn" : "/features"}>
+      <div className="bg-gray-900 border border-gray-800 rounded-lg p-4 hover:border-gray-700 transition-colors cursor-pointer">
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-2 mb-2">
+              <span className="text-xs font-medium text-gray-500 uppercase">
+                {pipeline.kind === "directive" ? "📋 Directive" : "⚙️ Feature"}
+              </span>
+              {pipeline.origin === "sirikorn" && (
+                <span className="text-xs px-2 py-0.5 rounded-full bg-purple-900/30 text-purple-400 border border-purple-800/50">
+                  Autonomous
+                </span>
+              )}
+            </div>
+            <h3 className="font-medium text-white truncate">{pipeline.title}</h3>
+            <p className="text-sm text-gray-400 mt-1 line-clamp-2">{pipeline.goal}</p>
+          </div>
+          <div className="flex flex-col items-end gap-2">
+            <div className={`flex items-center gap-1 text-xs ${statusColor}`}>
+              {statusIcon}
+              <span className="capitalize">{pipeline.status.replace("_", " ")}</span>
+            </div>
+            <ChevronRight size={14} className="text-gray-600" />
+          </div>
+        </div>
+      </div>
+    </Link>
+  );
+}
+
 function EmptyState() {
   return (
-    <div className="text-center py-24 text-gray-600">
-      <BotIcon size={40} className="mx-auto mb-4 opacity-30" />
-      <p className="text-lg font-medium text-gray-500">No jobs yet</p>
-      <p className="text-sm mt-1">Create a job using the panel on the left</p>
+    <div className="text-center py-24">
+      <Workflow size={40} className="mx-auto mb-4 text-gray-600" />
+      <p className="text-lg font-medium text-gray-400">No pipelines yet</p>
+      <p className="text-sm text-gray-600 mt-1 mb-6">Start by creating a directive for Sirikorn to orchestrate</p>
+      <Link
+        href="/sirikorn"
+        className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-purple-900/20 text-purple-400 hover:bg-purple-900/30 border border-purple-800/50 transition-colors text-sm font-medium"
+      >
+        <Crown size={14} />
+        Create Directive
+      </Link>
     </div>
   );
 }
