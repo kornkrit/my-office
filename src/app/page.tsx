@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Pipeline, CompanyId } from "@/types";
 import { COMPANIES } from "@/lib/agents";
-import { BotIcon, RefreshCw, Building2, Users, Workflow, Crown, ChevronRight, Clock, CheckCircle, AlertCircle } from "lucide-react";
+import { BotIcon, RefreshCw, Building2, Users, Workflow, Crown, ChevronRight, Clock, CheckCircle, AlertCircle, Brain } from "lucide-react";
 
 export default function Home() {
   const [pipelines, setPipelines] = useState<Pipeline[]>([]);
@@ -86,6 +86,14 @@ export default function Home() {
             >
               <Users size={14} />
               Agents
+            </Link>
+            <Link
+              href="/thinking"
+              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-gray-800 transition-colors text-sm"
+              title="Review agent thinking and reasoning"
+            >
+              <Brain size={14} />
+              Thinking
             </Link>
             <Link
               href="/jobs/create"

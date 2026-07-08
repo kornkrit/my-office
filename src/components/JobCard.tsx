@@ -3,8 +3,9 @@
 import { Job } from "@/types";
 import { COMPANIES } from "@/lib/agents";
 import { useAgentsContext } from "./AgentsProvider";
-import { Trash2, Play, Square, ChevronDown, ChevronUp } from "lucide-react";
+import { Trash2, Play, Square, ChevronDown, ChevronUp, Brain } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
+import { AgentThinkingViewer } from "./AgentThinkingViewer";
 
 const statusStyles: Record<string, string> = {
   queued: "bg-gray-700 text-gray-300",
@@ -32,6 +33,7 @@ interface Props {
 export default function JobCard({ job, onRun, onDelete, onStop, isStreaming, liveOutput }: Props) {
   const { getAgent } = useAgentsContext();
   const [expanded, setExpanded] = useState(false);
+  const [activeTab, setActiveTab] = useState<"output" | "thinking">("output");
   const prevIsStreaming = useRef(isStreaming);
 
   useEffect(() => {
@@ -116,13 +118,48 @@ export default function JobCard({ job, onRun, onDelete, onStop, isStreaming, liv
       </div>
 
       {(expanded || isStreaming) && hasOutput && (
-        <div className="border-t border-gray-800 bg-gray-950 p-4">
-          <pre className="text-sm text-gray-300 whitespace-pre-wrap font-mono leading-relaxed max-h-96 overflow-y-auto">
-            {output}
-            {isStreaming && (
-              <span className="inline-block w-2 h-4 bg-blue-400 ml-0.5 animate-pulse align-middle" />
+        <div className="border-t border-gray-800 bg-gray-950">
+          {/* Tabs */}
+          <div className="flex gap-0 border-b border-gray-800 p-4 pb-0">
+            <button
+              onClick={() => setActiveTab("output")}
+              className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
+                activeTab === "output"
+                  ? "border-blue-500 text-blue-400"
+                  : "border-transparent text-gray-400 hover:text-gray-300"
+              }`}
+            >
+              Output
+            </button>
+            {job.status !== "running" && job.status !== "queued" && (
+              <button
+                onClick={() => setActiveTab("thinking")}
+                className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors flex items-center gap-2 ${
+                  activeTab === "thinking"
+                    ? "border-purple-500 text-purple-400"
+                    : "border-transparent text-gray-400 hover:text-gray-300"
+                }`}
+              >
+                <Brain size={16} />
+                Agent Thinking
+              </button>
             )}
-          </pre>
+          </div>
+
+          {/* Content */}
+          <div className="p-4">
+            {activeTab === "output" && (
+              <pre className="text-sm text-gray-300 whitespace-pre-wrap font-mono leading-relaxed max-h-96 overflow-y-auto">
+                {output}
+                {isStreaming && (
+                  <span className="inline-block w-2 h-4 bg-blue-400 ml-0.5 animate-pulse align-middle" />
+                )}
+              </pre>
+            )}
+            {activeTab === "thinking" && job.status !== "running" && job.status !== "queued" && (
+              <AgentThinkingViewer jobId={job.id} />
+            )}
+          </div>
         </div>
       )}
     </div>
