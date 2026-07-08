@@ -45,6 +45,16 @@ function migrateAgentsIfNeeded(database: Database.Database): void {
   }
 }
 
+function migrateCompanySettingsIfNeeded(database: Database.Database): void {
+  const columns = database
+    .prepare("PRAGMA table_info(company_settings)")
+    .all() as Array<{ name: string }>;
+  const columnNames = new Set(columns.map((c) => c.name));
+  if (!columnNames.has("workspacesJson")) {
+    database.exec(`ALTER TABLE company_settings ADD COLUMN workspacesJson TEXT DEFAULT '[]'`);
+  }
+}
+
 function migrateJobsFeatureColumnsIfNeeded(database: Database.Database): void {
   const columns = database
     .prepare("PRAGMA table_info(jobs)")
@@ -156,6 +166,23 @@ function seedMissingAgents(database: Database.Database): void {
   insertAll();
 }
 
+function seedCompanySettings(database: Database.Database): void {
+  const { count } = database.prepare("SELECT COUNT(*) as count FROM company_settings").get() as { count: number };
+  if (count > 0) return;
+
+  const now = new Date().toISOString();
+  const insert = database.prepare(
+    `INSERT INTO company_settings (companyId, workspacePath, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?)`
+  );
+  const insertAll = database.transaction(() => {
+    for (const company of COMPANIES) {
+      insert.run(company.id, company.workspacePath ?? null, now, now);
+    }
+  });
+  insertAll();
+}
+
 function getDb(): Database.Database {
   if (!db) {
     const { mkdirSync } = require("fs");
@@ -247,9 +274,21 @@ function getDb(): Database.Database {
         value TEXT NOT NULL
       )
     `);
+
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS company_settings (
+        companyId TEXT PRIMARY KEY,
+        workspacePath TEXT,
+        workspacesJson TEXT DEFAULT '[]',
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL
+      )
+    `);
     migrateAgentsIfNeeded(db);
+    migrateCompanySettingsIfNeeded(db);
     seedAgentsIfEmpty(db);
     seedMissingAgents(db);
+    seedCompanySettings(db);
   }
   return db;
 }
@@ -612,4 +651,96 @@ export function getSettingAsBoolean(key: string, defaultValue: boolean): boolean
   const val = getSetting(key);
   if (!val) return defaultValue;
   return val === "true" || val === "1" || val === "yes";
+}
+
+// ============================================================================
+// Company Settings
+// ============================================================================
+
+export type WorkspaceProfile = {
+  name: string;
+  path: string;
+  roles?: string[]; // Agent roles that use this workspace (e.g., ["fe", "ux"], ["backend", "eng"])
+};
+
+export type CompanySetting = {
+  companyId: string;
+  workspacePath: string | null; // Default/fallback workspace
+  workspaces: WorkspaceProfile[]; // Named workspace profiles
+  createdAt: string;
+  updatedAt: string;
+};
+
+type CompanySettingRow = Omit<CompanySetting, "workspaces"> & { workspacesJson: string };
+
+function rowToCompanySetting(row: CompanySettingRow): CompanySetting {
+  return {
+    ...row,
+    workspaces: row.workspacesJson ? JSON.parse(row.workspacesJson) : [],
+  };
+}
+
+export function listCompanySettings(): CompanySetting[] {
+  const db = getDb();
+  const rows = db.prepare("SELECT * FROM company_settings ORDER BY companyId").all() as CompanySettingRow[];
+  return rows.map(rowToCompanySetting);
+}
+
+export function getCompanySetting(companyId: string): CompanySetting | undefined {
+  const db = getDb();
+  const row = db.prepare("SELECT * FROM company_settings WHERE companyId = ?").get(companyId) as CompanySettingRow | undefined;
+  return row ? rowToCompanySetting(row) : undefined;
+}
+
+export function updateCompanySetting(
+  companyId: string,
+  data: { workspacePath?: string | null; workspaces?: WorkspaceProfile[] }
+): CompanySetting | undefined {
+  const db = getDb();
+
+  // Get current values to preserve what wasn't updated
+  const current = getCompanySetting(companyId);
+  const workspacePath = data.workspacePath !== undefined ? data.workspacePath : current?.workspacePath ?? null;
+  const workspaces = data.workspaces !== undefined ? data.workspaces : current?.workspaces ?? [];
+  const now = new Date().toISOString();
+  const createdAt = current?.createdAt ?? now;
+
+  try {
+    // Use INSERT OR REPLACE to handle both create and update
+    const stmt = db.prepare(
+      "INSERT OR REPLACE INTO company_settings (companyId, workspacePath, workspacesJson, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)"
+    );
+
+    stmt.run(companyId, workspacePath, JSON.stringify(workspaces), createdAt, now);
+    console.log("Updated company setting in DB:", { companyId, workspacePath, workspaces });
+  } catch (err) {
+    console.error("Failed to update company setting:", err);
+    throw err;
+  }
+
+  // Read back the saved value
+  const stmt2 = db.prepare("SELECT * FROM company_settings WHERE companyId = ?");
+  const row = stmt2.get(companyId) as CompanySettingRow | undefined;
+
+  if (!row) {
+    console.error("Could not read back company setting after update:", { companyId });
+    return undefined;
+  }
+
+  const result = rowToCompanySetting(row);
+  console.log("Read back company setting:", { companyId, result });
+  return result;
+}
+
+export function getWorkspaceForAgent(companyId: string, agentRole: string): string | null {
+  const setting = getCompanySetting(companyId);
+  if (!setting) return null;
+
+  // Check if there's a workspace profile for this agent's role
+  const workspace = setting.workspaces.find((w) =>
+    w.roles && w.roles.some((r) => r.toLowerCase() === agentRole.toLowerCase())
+  );
+
+  if (workspace) return workspace.path;
+  return setting.workspacePath; // Fall back to default
 }

@@ -1,7 +1,6 @@
 import { existsSync } from "fs";
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import { getAgentByCompanyRole, getJob, updateJob } from "./db";
-import { COMPANIES } from "./agents";
+import { getAgentByCompanyRole, getJob, updateJob, getWorkspaceForAgent } from "./db";
 import { advanceFeature } from "./featurePipeline";
 import { advanceDirective } from "./directivePipeline";
 import { advancePipeline } from "./pipelineEngine";
@@ -40,11 +39,11 @@ export async function runJob(jobId: string): Promise<void> {
     return;
   }
 
-  const company = COMPANIES.find((c) => c.id === job.companyId);
+  const companyWorkspace = getWorkspaceForAgent(job.companyId, job.agentRole);
   const cwd = agent.workspacePath && existsSync(agent.workspacePath)
     ? agent.workspacePath
-    : company?.workspacePath && existsSync(company.workspacePath)
-    ? company.workspacePath
+    : companyWorkspace && existsSync(companyWorkspace)
+    ? companyWorkspace
     : process.cwd();
 
   updateJob(jobId, { status: "running", output: "" });

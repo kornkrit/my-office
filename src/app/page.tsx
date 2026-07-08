@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Pipeline, CompanyId } from "@/types";
 import { COMPANIES } from "@/lib/agents";
-import { BotIcon, RefreshCw, Building2, Users, Workflow, Crown, ChevronRight, Clock, CheckCircle, AlertCircle, Brain } from "lucide-react";
+import { BotIcon, RefreshCw, Building2, Users, Workflow, Crown, ChevronRight, Clock, CheckCircle, AlertCircle, Brain, Settings } from "lucide-react";
 
 export default function Home() {
   const [pipelines, setPipelines] = useState<Pipeline[]>([]);
@@ -101,6 +101,13 @@ export default function Home() {
               title="Manual job creation (testing only)"
             >
               ⚙️ Manual
+            </Link>
+            <Link
+              href="/settings"
+              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-gray-800 transition-colors text-sm"
+              title="Company settings"
+            >
+              <Settings size={14} />
             </Link>
             <button
               onClick={fetchPipelines}
