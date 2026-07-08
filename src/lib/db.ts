@@ -240,6 +240,13 @@ function getDb(): Database.Database {
         UNIQUE(companyId, role)
       )
     `);
+
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      )
+    `);
     migrateAgentsIfNeeded(db);
     seedAgentsIfEmpty(db);
     seedMissingAgents(db);
@@ -577,4 +584,32 @@ export function updatePipeline(id: string, fields: Partial<Pipeline>): void {
 export function deletePipeline(id: string): void {
   const db = getDb();
   db.prepare("DELETE FROM pipelines WHERE id = ?").run(id);
+}
+
+// ============================================================================
+// Phase D: Settings (autonomy configuration)
+// ============================================================================
+
+export function getSetting(key: string): string | null {
+  const db = getDb();
+  const row = db.prepare("SELECT value FROM settings WHERE key = ?").get(key) as { value: string } | undefined;
+  return row?.value ?? null;
+}
+
+export function setSetting(key: string, value: string): void {
+  const db = getDb();
+  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run(key, value);
+}
+
+export function getSettingAsNumber(key: string, defaultValue: number): number {
+  const val = getSetting(key);
+  if (!val) return defaultValue;
+  const num = parseInt(val, 10);
+  return isNaN(num) ? defaultValue : num;
+}
+
+export function getSettingAsBoolean(key: string, defaultValue: boolean): boolean {
+  const val = getSetting(key);
+  if (!val) return defaultValue;
+  return val === "true" || val === "1" || val === "yes";
 }
