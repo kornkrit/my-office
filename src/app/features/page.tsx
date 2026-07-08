@@ -1,19 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import { Feature, FeatureStage, CompanyId } from "@/types";
-import { COMPANIES } from "@/lib/agents";
 import NewFeatureForm from "@/components/NewFeatureForm";
 import FeatureCard from "@/components/FeatureCard";
-import { BotIcon, RefreshCw, LayoutDashboard, Workflow, Crown } from "lucide-react";
+import { Header } from "@/components/Header";
+import { CompanyFilterPills, ALL_COMPANIES } from "@/components/CompanyFilterPills";
+import { RefreshCw, Workflow } from "lucide-react";
 
 type EnrichedFeature = Omit<Feature, "stages"> & { stages: (FeatureStage & { jobOutput?: string })[] };
 
 export default function FeaturesPage() {
   const [features, setFeatures] = useState<EnrichedFeature[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeCompany, setActiveCompany] = useState<CompanyId | "__all__">("__all__");
+  const [activeCompany, setActiveCompany] = useState<CompanyId | typeof ALL_COMPANIES>(ALL_COMPANIES);
 
   const fetchFeatures = useCallback(async () => {
     const res = await fetch("/api/features");
@@ -42,44 +42,22 @@ export default function FeaturesPage() {
   }
 
   const visibleFeatures =
-    activeCompany === "__all__" ? features : features.filter((f) => f.companyId === activeCompany);
+    activeCompany === ALL_COMPANIES ? features : features.filter((f) => f.companyId === activeCompany);
 
   return (
     <div className="min-h-screen flex flex-col">
-      <header className="border-b border-gray-800 bg-gray-950/80 backdrop-blur-sm sticky top-0 z-10">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 bg-white/10 rounded-lg flex items-center justify-center">
-              <BotIcon size={18} className="text-white" />
-            </div>
-            <span className="font-semibold text-white text-lg">AI Agent Office</span>
-            <span className="text-gray-600 text-sm ml-1">/ Features</span>
-          </div>
-          <div className="flex items-center gap-4 text-sm">
-            <Link
-              href="/"
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-gray-800 transition-colors"
-            >
-              <LayoutDashboard size={14} />
-              Dashboard
-            </Link>
-            <Link
-              href="/sirikorn"
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-gray-800 transition-colors"
-            >
-              <Crown size={14} />
-              Sirikorn
-            </Link>
-            <button
-              onClick={fetchFeatures}
-              className="p-2 rounded-lg text-gray-500 hover:text-gray-300 hover:bg-gray-800 transition-colors"
-              title="Refresh"
-            >
-              <RefreshCw size={15} />
-            </button>
-          </div>
-        </div>
-      </header>
+      <Header
+        breadcrumb="Features"
+        actions={
+          <button
+            onClick={fetchFeatures}
+            className="p-2 rounded-lg text-gray-500 hover:text-gray-300 hover:bg-gray-800 transition-colors"
+            title="Refresh"
+          >
+            <RefreshCw size={15} />
+          </button>
+        }
+      />
 
       <div className="max-w-7xl mx-auto w-full px-6 py-8 flex-1 flex gap-8">
         <aside className="w-96 shrink-0">
@@ -98,32 +76,13 @@ export default function FeaturesPage() {
             </h2>
           </div>
 
-          <div className="flex flex-wrap gap-2 mb-4">
-            <button
-              onClick={() => setActiveCompany("__all__")}
-              className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
-                activeCompany === "__all__" ? "bg-white text-gray-900" : "bg-gray-800 text-gray-400 hover:text-gray-200"
-              }`}
-            >
-              All companies
-            </button>
-            {COMPANIES.filter((c) => c.id !== "office").map((c) => {
-              const isActive = activeCompany === c.id;
-              return (
-                <button
-                  key={c.id}
-                  onClick={() => setActiveCompany(c.id)}
-                  className="px-3 py-1 rounded-full text-xs font-medium transition-all border"
-                  style={
-                    isActive
-                      ? { background: c.color + "30", color: c.color, borderColor: c.color + "60" }
-                      : { background: c.color + "10", color: c.color + "bb", borderColor: c.color + "25" }
-                  }
-                >
-                  {c.name}
-                </button>
-              );
-            })}
+          <div className="mb-4">
+            <CompanyFilterPills
+              active={activeCompany}
+              onSelect={(id) => setActiveCompany(id as CompanyId | typeof ALL_COMPANIES)}
+              includeAll
+              excludeOffice
+            />
           </div>
 
           {loading ? (

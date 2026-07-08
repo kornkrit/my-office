@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import { Directive, DirectiveTask } from "@/types";
 import NewDirectiveForm from "@/components/NewDirectiveForm";
 import DirectiveCard from "@/components/DirectiveCard";
-import { BotIcon, RefreshCw, LayoutDashboard, Crown } from "lucide-react";
+import { Header } from "@/components/Header";
+import { RefreshCw, Crown } from "lucide-react";
 
 type EnrichedTask = DirectiveTask & { jobOutput?: string };
 type EnrichedDirective = Omit<Directive, "tasks"> & {
@@ -46,33 +46,18 @@ export default function SirikornOfficePage() {
 
   return (
     <div className="min-h-screen flex flex-col">
-      <header className="border-b border-gray-800 bg-gray-950/80 backdrop-blur-sm sticky top-0 z-10">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 bg-white/10 rounded-lg flex items-center justify-center">
-              <BotIcon size={18} className="text-white" />
-            </div>
-            <span className="font-semibold text-white text-lg">AI Agent Office</span>
-            <span className="text-gray-600 text-sm ml-1">/ Sirikorn&apos;s Office</span>
-          </div>
-          <div className="flex items-center gap-4 text-sm">
-            <Link
-              href="/"
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-gray-800 transition-colors"
-            >
-              <LayoutDashboard size={14} />
-              Dashboard
-            </Link>
-            <button
-              onClick={fetchDirectives}
-              className="p-2 rounded-lg text-gray-500 hover:text-gray-300 hover:bg-gray-800 transition-colors"
-              title="Refresh"
-            >
-              <RefreshCw size={15} />
-            </button>
-          </div>
-        </div>
-      </header>
+      <Header
+        breadcrumb="Sirikorn's Office"
+        actions={
+          <button
+            onClick={fetchDirectives}
+            className="p-2 rounded-lg text-gray-500 hover:text-gray-300 hover:bg-gray-800 transition-colors"
+            title="Refresh"
+          >
+            <RefreshCw size={15} />
+          </button>
+        }
+      />
 
       <div className="max-w-7xl mx-auto w-full px-6 py-8 flex-1 flex gap-8">
         <aside className="w-96 shrink-0">

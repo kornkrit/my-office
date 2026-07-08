@@ -1,10 +1,9 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import Link from "next/link";
 import { Job } from "@/types";
 import VirtualOffice from "@/components/VirtualOffice";
-import { BotIcon, LayoutDashboard, Users, Workflow, Crown } from "lucide-react";
+import { Header } from "@/components/Header";
 
 export default function OfficePage() {
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -27,56 +26,20 @@ export default function OfficePage() {
 
   return (
     <div className="min-h-screen flex flex-col">
-      <header className="border-b border-gray-800 bg-gray-950/80 backdrop-blur-sm sticky top-0 z-10">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 bg-white/10 rounded-lg flex items-center justify-center">
-              <BotIcon size={18} className="text-white" />
-            </div>
-            <span className="font-semibold text-white text-lg">AI Agent Office</span>
-            <span className="text-gray-600 text-sm ml-1">/ Virtual Office</span>
-          </div>
-          <div className="flex items-center gap-4 text-sm">
+      <Header
+        breadcrumb="Virtual Office"
+        actions={
+          <>
             {running > 0 && (
               <span className="flex items-center gap-1.5 text-blue-400">
                 <span className="w-2 h-2 rounded-full bg-blue-400 pulse-dot" />
                 {running} working
               </span>
             )}
-            {queued > 0 && (
-              <span className="text-yellow-500">{queued} queued</span>
-            )}
-            <Link
-              href="/"
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-gray-800 transition-colors text-sm"
-            >
-              <LayoutDashboard size={14} />
-              Dashboard
-            </Link>
-            <Link
-              href="/agents"
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-gray-800 transition-colors text-sm"
-            >
-              <Users size={14} />
-              Agents
-            </Link>
-            <Link
-              href="/sirikorn"
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-gray-800 transition-colors text-sm"
-            >
-              <Crown size={14} />
-              Sirikorn
-            </Link>
-            <Link
-              href="/features"
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-gray-800 transition-colors text-sm"
-            >
-              <Workflow size={14} />
-              Features
-            </Link>
-          </div>
-        </div>
-      </header>
+            {queued > 0 && <span className="text-yellow-500">{queued} queued</span>}
+          </>
+        }
+      />
 
       <main className="flex-1 flex flex-col items-center justify-center py-12 px-6">
         {!loaded ? (

@@ -2,7 +2,7 @@ import Database from "better-sqlite3";
 import path from "path";
 import { randomUUID } from "crypto";
 import { Job, AgentDefinition, Feature, Directive, Pipeline } from "@/types";
-import { SEED_AGENTS } from "./agents";
+import { SEED_AGENTS, COMPANIES } from "./agents";
 
 const DB_PATH = path.join(process.cwd(), "data", "jobs.db");
 

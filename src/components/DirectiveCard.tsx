@@ -62,7 +62,7 @@ export default function DirectiveCard({ directive, onDelete }: Props) {
                 {directive.status.replace("_", " ")}
               </span>
             </div>
-            <p className="text-sm text-gray-400 line-clamp-1">{directive.goal}</p>
+            <p className="text-sm text-gray-400 whitespace-pre-wrap max-h-24 overflow-y-auto">{directive.goal}</p>
             <p className="text-xs text-gray-600 mt-1">{new Date(directive.createdAt).toLocaleString()}</p>
           </div>
           <button

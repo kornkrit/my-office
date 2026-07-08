@@ -3,7 +3,6 @@ import { runJob } from "./runner";
 import { advanceFeature } from "./featurePipeline";
 import { advanceDirective } from "./directivePipeline";
 import { advancePipeline } from "./pipelineEngine";
-import { isWithinWorkingHours, isWorkingDay } from "./workingHours";
 import { maybeSelfTrigger, handleAutonomyJudgmentComplete } from "./sirikornAutonomy";
 
 // Persist the scheduler across Next.js hot reloads in dev
@@ -31,13 +30,12 @@ if (!g._aiOfficeScheduler) {
   const runningJobs = new Set<string>();
 
   // This poll loop is the only place jobs transition queued → running.
-  // Directly-submitted jobs (plain or feature-pipeline, no directiveId) run
-  // as soon as they're picked up. Jobs delegated by Sirikorn (directiveId
-  // set) only start within office hours on a working day.
+  // Every queued job runs as soon as it's picked up — including human-submitted
+  // directives, which must never be held back. Working-hours enforcement applies
+  // to AUTONOMOUS work only, and is enforced upstream at creation time in
+  // maybeSelfTrigger() (sirikornAutonomy.ts), so there's no run-gate here.
   // Also checks Sirikorn autonomy and processes completed autonomy judgment jobs.
   setInterval(async () => {
-    const withinOfficeHours = isWithinWorkingHours() && isWorkingDay();
-
     const jobs = listJobs();
 
     // Handle autonomy judgment job completions first
@@ -51,12 +49,7 @@ if (!g._aiOfficeScheduler) {
     await maybeSelfTrigger().catch(() => {});
 
     // Queue up new jobs to run
-    const queued = jobs.filter(
-      (j) =>
-        j.status === "queued" &&
-        !runningJobs.has(j.id) &&
-        (!j.directiveId || (!j.pipelineId && withinOfficeHours))
-    );
+    const queued = jobs.filter((j) => j.status === "queued" && !runningJobs.has(j.id));
 
     for (const job of queued) {
       runningJobs.add(job.id);

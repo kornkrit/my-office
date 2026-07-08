@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Pipeline, CompanyId } from "@/types";
-import { COMPANIES } from "@/lib/agents";
-import { BotIcon, RefreshCw, Building2, Users, Workflow, Crown, ChevronRight, Clock, CheckCircle, AlertCircle, Brain, Settings } from "lucide-react";
+import { Pipeline } from "@/types";
+import { Header } from "@/components/Header";
+import { StatPill } from "@/components/StatPill";
+import { RefreshCw, Workflow, Crown, ChevronRight, Clock, CheckCircle, AlertCircle } from "lucide-react";
 
 export default function Home() {
   const [pipelines, setPipelines] = useState<Pipeline[]>([]);
@@ -47,68 +48,12 @@ export default function Home() {
 
   return (
     <div className="min-h-screen flex flex-col">
-      <header className="border-b border-gray-800 bg-gray-950/80 backdrop-blur-sm sticky top-0 z-10">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 bg-white/10 rounded-lg flex items-center justify-center">
-              <BotIcon size={18} className="text-white" />
-            </div>
-            <span className="font-semibold text-white text-lg">AI Agent Office</span>
-          </div>
-          <div className="flex items-center gap-6 text-sm">
+      <Header
+        actions={
+          <>
             <StatPill label="Directives" value={counts.directives} color="text-purple-400" />
             <StatPill label="Features" value={counts.features} color="text-blue-400" />
             <StatPill label="Active" value={counts.active} color="text-yellow-400" />
-            <Link
-              href="/office"
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-gray-800 transition-colors text-sm"
-            >
-              <Building2 size={14} />
-              Office
-            </Link>
-            <Link
-              href="/sirikorn"
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-gray-800 transition-colors text-sm"
-            >
-              <Crown size={14} />
-              Sirikorn
-            </Link>
-            <Link
-              href="/features"
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-gray-800 transition-colors text-sm"
-            >
-              <Workflow size={14} />
-              Features
-            </Link>
-            <Link
-              href="/agents"
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-gray-800 transition-colors text-sm"
-            >
-              <Users size={14} />
-              Agents
-            </Link>
-            <Link
-              href="/thinking"
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-gray-800 transition-colors text-sm"
-              title="Review agent thinking and reasoning"
-            >
-              <Brain size={14} />
-              Thinking
-            </Link>
-            <Link
-              href="/jobs/create"
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-gray-800 transition-colors text-sm"
-              title="Manual job creation (testing only)"
-            >
-              ⚙️ Manual
-            </Link>
-            <Link
-              href="/settings"
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-gray-800 transition-colors text-sm"
-              title="Company settings"
-            >
-              <Settings size={14} />
-            </Link>
             <button
               onClick={fetchPipelines}
               className="p-2 rounded-lg text-gray-500 hover:text-gray-300 hover:bg-gray-800 transition-colors"
@@ -116,9 +61,9 @@ export default function Home() {
             >
               <RefreshCw size={15} />
             </button>
-          </div>
-        </div>
-      </header>
+          </>
+        }
+      />
 
       <div className="max-w-7xl mx-auto w-full px-6 py-8 flex-1">
         <div className="flex items-center justify-between mb-6">
@@ -157,15 +102,6 @@ export default function Home() {
         )}
       </div>
     </div>
-  );
-}
-
-function StatPill({ label, value, color }: { label: string; value: number; color: string }) {
-  return (
-    <span className={`${color} font-medium`}>
-      <span className="text-gray-500 font-normal">{label} </span>
-      {value}
-    </span>
   );
 }
 

@@ -1,0 +1,23 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm run *)",
+      "Bash(git add *)",
+      "Bash(git commit -m 'Complete Phase B: Add pipeline API routes *)",
+      "Bash(git commit -m 'Phases C & D: Sirikorn tools + autonomy system *)",
+      "Bash(rm -f .claude/settings.local.json.tmp.*)",
+      "Bash(git commit -m 'Refactor dashboard to Pure Delegation model *)",
+      "Bash(git commit -m ' *)",
+      "Bash(curl -s http://localhost:6006/settings)",
+      "Bash(curl -s http://localhost:6006/api/company-settings)",
+      "Bash(curl -s http://localhost:6006/)",
+      "Bash(curl -v http://localhost:6006/api/company-settings)",
+      "Bash(timeout 5 curl -s 'http://localhost:6006/settings')",
+      "Bash(curl -X PUT http://localhost:6006/api/company-settings/proterate -H 'Content-Type: application/json' -d '{\"workspacePath\":\"/test/path\",\"workspaces\":[{\"name\":\"Test\",\"path\":\"/test\",\"roles\":[\"test\"]}]}')",
+      "Bash(curl -s -X PUT http://localhost:6006/api/company-settings/proterate -H 'Content-Type: application/json' -d '{\"workspacePath\":\"/test/path\",\"workspaces\":[{\"name\":\"Test\",\"path\":\"/test\",\"roles\":[\"test\"]}]}')",
+      "Bash(pkill -f \"next dev\")",
+      "Bash(curl -s -X PUT http://localhost:6006/api/company-settings/proterate -H 'Content-Type: application/json' -d '{\"workspacePath\":\"/test/path\"}')",
+      "Bash(sqlite3 d:/workspace/ai-office/my-office/data/jobs.db \"SELECT name FROM sqlite_master WHERE type='table';\")"
+    ]
+  }
+}
