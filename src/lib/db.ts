@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 import path from "path";
 import { randomUUID } from "crypto";
-import { Job, AgentDefinition, Feature, Directive } from "@/types";
+import { Job, AgentDefinition, Feature, Directive, Pipeline } from "@/types";
 import { SEED_AGENTS } from "./agents";
 
 const DB_PATH = path.join(process.cwd(), "data", "jobs.db");
@@ -71,6 +71,19 @@ function migrateJobsDirectiveColumnsIfNeeded(database: Database.Database): void 
   }
   if (!columnNames.has("directiveTaskId")) {
     database.exec(`ALTER TABLE jobs ADD COLUMN directiveTaskId TEXT`);
+  }
+}
+
+function migrateJobsPipelineColumnsIfNeeded(database: Database.Database): void {
+  const columns = database
+    .prepare("PRAGMA table_info(jobs)")
+    .all() as Array<{ name: string }>;
+  const columnNames = new Set(columns.map((c) => c.name));
+  if (!columnNames.has("pipelineId")) {
+    database.exec(`ALTER TABLE jobs ADD COLUMN pipelineId TEXT`);
+  }
+  if (!columnNames.has("pipelineNodeId")) {
+    database.exec(`ALTER TABLE jobs ADD COLUMN pipelineNodeId TEXT`);
   }
 }
 
@@ -164,6 +177,22 @@ function getDb(): Database.Database {
     migrateIfNeeded(db);
     migrateJobsFeatureColumnsIfNeeded(db);
     migrateJobsDirectiveColumnsIfNeeded(db);
+    migrateJobsPipelineColumnsIfNeeded(db);
+
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS pipelines (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        origin TEXT NOT NULL DEFAULT 'human',
+        companyId TEXT,
+        title TEXT NOT NULL,
+        goal TEXT NOT NULL,
+        nodesJson TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'planning',
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL
+      )
+    `);
 
     db.exec(`
       CREATE TABLE IF NOT EXISTS features (
@@ -221,8 +250,8 @@ function getDb(): Database.Database {
 export function createJob(job: Job): Job {
   const db = getDb();
   db.prepare(
-    `INSERT INTO jobs (id, agentRole, companyId, title, prompt, status, output, createdAt, updatedAt, featureId, stageName, directiveId, directiveRole, directiveTaskId)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO jobs (id, agentRole, companyId, title, prompt, status, output, createdAt, updatedAt, featureId, stageName, directiveId, directiveRole, directiveTaskId, pipelineId, pipelineNodeId)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     job.id,
     job.agentRole,
@@ -237,7 +266,9 @@ export function createJob(job: Job): Job {
     job.stageName ?? null,
     job.directiveId ?? null,
     job.directiveRole ?? null,
-    job.directiveTaskId ?? null
+    job.directiveTaskId ?? null,
+    job.pipelineId ?? null,
+    job.pipelineNodeId ?? null
   );
   return job;
 }
@@ -469,4 +500,81 @@ export function updateDirective(id: string, fields: Partial<Directive>): void {
 export function deleteDirective(id: string): void {
   const db = getDb();
   db.prepare("DELETE FROM directives WHERE id = ?").run(id);
+}
+
+// ============================================================================
+// Phase B: Pipeline CRUD operations
+// ============================================================================
+
+type PipelineRow = Omit<Pipeline, "nodes"> & { nodesJson: string };
+
+function rowToPipeline(row: PipelineRow): Pipeline {
+  const { nodesJson, ...rest } = row;
+  const nodes = JSON.parse(nodesJson) as Pipeline["nodes"];
+  // Live-patch each node's status from its linked job (if it exists)
+  const patchedNodes = nodes.map((node) => {
+    if (!node.jobId) return node;
+    const job = getJob(node.jobId);
+    return job ? { ...node, status: job.status } : node;
+  });
+  return { ...rest, nodes: patchedNodes };
+}
+
+export function createPipeline(pipeline: Pipeline): Pipeline {
+  const db = getDb();
+  db.prepare(
+    `INSERT INTO pipelines (id, kind, origin, companyId, title, goal, nodesJson, status, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    pipeline.id,
+    pipeline.kind,
+    pipeline.origin,
+    pipeline.companyId ?? null,
+    pipeline.title,
+    pipeline.goal,
+    JSON.stringify(pipeline.nodes),
+    pipeline.status,
+    pipeline.createdAt,
+    pipeline.updatedAt
+  );
+  return pipeline;
+}
+
+export function getPipeline(id: string): Pipeline | undefined {
+  const db = getDb();
+  const row = db.prepare("SELECT * FROM pipelines WHERE id = ?").get(id) as PipelineRow | undefined;
+  return row ? rowToPipeline(row) : undefined;
+}
+
+export function listPipelines(kind?: string): Pipeline[] {
+  const db = getDb();
+  if (kind) {
+    const rows = db
+      .prepare("SELECT * FROM pipelines WHERE kind = ? ORDER BY createdAt DESC")
+      .all(kind) as PipelineRow[];
+    return rows.map(rowToPipeline);
+  }
+  const rows = db.prepare("SELECT * FROM pipelines ORDER BY createdAt DESC").all() as PipelineRow[];
+  return rows.map(rowToPipeline);
+}
+
+export function updatePipeline(id: string, fields: Partial<Pipeline>): void {
+  const db = getDb();
+  const { nodes, ...rest } = fields;
+  const columns: Record<string, unknown> = { ...rest };
+  if (nodes !== undefined) columns.nodesJson = JSON.stringify(nodes);
+  const keys = Object.keys(columns);
+  if (keys.length === 0) return;
+  const setClause = keys.map((k) => `${k} = ?`).join(", ");
+  const values = keys.map((k) => columns[k]);
+  db.prepare(`UPDATE pipelines SET ${setClause}, updatedAt = ? WHERE id = ?`).run(
+    ...values,
+    new Date().toISOString(),
+    id
+  );
+}
+
+export function deletePipeline(id: string): void {
+  const db = getDb();
+  db.prepare("DELETE FROM pipelines WHERE id = ?").run(id);
 }
