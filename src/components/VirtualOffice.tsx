@@ -6,17 +6,17 @@ import { COMPANIES } from "@/lib/agents";
 import { useAgentsContext } from "./AgentsProvider";
 import PixelCharacter, { CharState } from "./PixelCharacter";
 
-// 5 desks per row, evenly spaced within the company work area; additional
-// agents beyond 5 wrap onto further rows within the same company section.
+// 5 hot desks per row, evenly spaced within the shared work area; when more
+// than 5 agents are on duty the seat bank wraps onto further rows. Desks are
+// no longer owned per-agent — any on-duty agent takes whichever seat is free.
 const X_POSITIONS = [10, 140, 270, 400, 530];
-const SECTION_BASE_HEIGHT = 205; // fits exactly one row of desks
-const DESK_ROW_HEIGHT = 150; // extra height needed per additional row
+const DESK_ROW_HEIGHT = 150; // vertical spacing between seat rows
+const HOTDESK_HEADER = 52;   // headroom above the first seat row for the bank label
+const MIN_SEAT_ROWS = 2;     // always render at least this many rows
+const SPARE_SEATS = 2;       // keep a couple of empty seats so the pool reads as shared
 const COMPANY_AREA_WIDTH = 690;
 const REST_AREA_WIDTH = 690;
 const OFFICE_WIDTH = COMPANY_AREA_WIDTH + REST_AREA_WIDTH;
-// Extra headroom reserved above the very first company section for the
-// supply-closet decor (bookshelves + boxes) seen along the office's top wall.
-const DECOR_HEIGHT = 46;
 
 const COLOR_ACCENT: Record<string, string> = {
   blue: "#3B82F6",
@@ -29,14 +29,6 @@ const COLOR_ACCENT: Record<string, string> = {
 
 function accentFor(agent: AgentDefinition): string {
   return COLOR_ACCENT[agent.color] ?? "#94a3b8";
-}
-
-function rowsForCount(count: number): number {
-  return Math.max(1, Math.ceil(count / X_POSITIONS.length));
-}
-
-function sectionHeightFor(count: number): number {
-  return SECTION_BASE_HEIGHT + (rowsForCount(count) - 1) * DESK_ROW_HEIGHT;
 }
 
 // Deterministic per-agent stagger so idle characters don't all bob in lockstep.
@@ -63,9 +55,23 @@ function agentState(jobs: Job[], companyId: CompanyId, agentRole: string): CharS
 }
 
 // Every agent without active/queued work heads to the break room — except
-// executive department agents (e.g. Sirikorn), who stay at their desk.
+// executive department agents (e.g. Sirikorn), who stay on duty.
 function getRestingAgents(jobs: Job[], agents: AgentDefinition[]): AgentDefinition[] {
   return agents.filter((a) => a.department !== "executive" && agentState(jobs, a.companyId, a.role) === "walking");
+}
+
+// Agents currently "at the office" — actively working, queued, or executive.
+// These claim the shared hot desks; everyone else is resting in the lounge.
+// Ordered by company (COMPANIES order) then name so seat assignment is stable
+// across the 3s refresh instead of remounting characters on every poll.
+function getOnDutyAgents(jobs: Job[], agents: AgentDefinition[]): AgentDefinition[] {
+  const companyOrder = new Map(COMPANIES.map((c, i) => [c.id, i]));
+  return agents
+    .filter((a) => a.department === "executive" || agentState(jobs, a.companyId, a.role) !== "walking")
+    .sort((a, b) => {
+      const co = (companyOrder.get(a.companyId) ?? 99) - (companyOrder.get(b.companyId) ?? 99);
+      return co !== 0 ? co : a.name.localeCompare(b.name);
+    });
 }
 
 function Monitor({ active, accentColor }: { active: boolean; accentColor: string }) {
@@ -148,22 +154,14 @@ function StatusBadge({ state, accentColor, away }: { state: CharState; accentCol
   );
 }
 
-function DeskStation({
-  agent,
-  jobs,
-  x,
-  y,
-  resting,
-}: {
-  agent: AgentDefinition;
-  jobs: Job[];
-  x: number;
-  y: number;
-  resting: boolean;
-}) {
-  const state = agentState(jobs, agent.companyId, agent.role);
-  const accent = accentFor(agent);
+// One shared hot desk. When an agent is sitting here we surface their company
+// and name (the desk isn't theirs, so who's using it right now is the useful
+// info); empty desks read as available seats in the pool.
+function HotSeat({ agent, jobs, x, y }: { agent: AgentDefinition | null; jobs: Job[]; x: number; y: number }) {
+  const state = agent ? agentState(jobs, agent.companyId, agent.role) : "idle";
+  const accent = agent ? accentFor(agent) : "#475569";
   const active = state === "typing";
+  const company = agent ? COMPANIES.find((c) => c.id === agent.companyId) : undefined;
 
   return (
     <div
@@ -175,11 +173,10 @@ function DeskStation({
         flexDirection: "column",
         alignItems: "center",
         gap: 0,
-        opacity: resting ? 0.45 : 1,
       }}>
       {/* Character — seated, overlapping the chair below */}
       <div style={{ marginBottom: -6, height: 13 * 4, position: "relative", zIndex: 1 }}>
-        {!resting && (
+        {agent && (
           <PixelCharacter
             agentRole={agent.role}
             companyId={agent.companyId}
@@ -208,7 +205,7 @@ function DeskStation({
         style={{
           width: 100,
           height: 12,
-          background: "#292524",
+          background: agent ? "#292524" : "#211f1d",
           border: `1px solid ${active ? accent + "88" : "#44403c"}`,
           display: "flex",
           alignItems: "center",
@@ -228,14 +225,40 @@ function DeskStation({
         <Monitor active={active} accentColor={accent} />
       </div>
 
-      {/* Label */}
+      {/* Label — company + name for whoever is sitting here, or "open desk" */}
       <div style={{ marginTop: 6, textAlign: "center" }}>
-        <div style={{ fontSize: 11, color: "#e2e8f0", fontFamily: "monospace", fontWeight: 600 }}>
-          {agent.icon} {agent.name}
-        </div>
-        <div style={{ marginTop: 3 }}>
-          <StatusBadge state={state} accentColor={accent} away={resting} />
-        </div>
+        {agent && company ? (
+          <>
+            <div
+              style={{
+                fontSize: 9,
+                color: company.color,
+                fontFamily: "monospace",
+                fontWeight: 700,
+                letterSpacing: "0.06em",
+                textTransform: "uppercase",
+              }}>
+              {company.name}
+            </div>
+            <div style={{ fontSize: 11, color: "#e2e8f0", fontFamily: "monospace", fontWeight: 600 }}>
+              {agent.icon} {agent.name}
+            </div>
+            <div style={{ marginTop: 3 }}>
+              <StatusBadge state={state} accentColor={accent} />
+            </div>
+          </>
+        ) : (
+          <div
+            style={{
+              fontSize: 9,
+              color: "#475569",
+              fontFamily: "monospace",
+              letterSpacing: "0.1em",
+              textTransform: "uppercase",
+            }}>
+            open desk
+          </div>
+        )}
       </div>
     </div>
   );
@@ -499,6 +522,47 @@ function CouchNook({ seated }: { seated: AgentDefinition[] }) {
   );
 }
 
+// Small two-seat lounge desk — an informal spot to sit and relax. Several of
+// these give the lounge more seating without the bulk of another couch.
+function CafeDesk({ seated }: { seated: AgentDefinition[] }) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
+      <div style={{ display: "flex", alignItems: "flex-end" }}>
+        {[0, 1].map((i) => {
+          const agent = seated[i];
+          return (
+            <div key={i} style={{ display: "flex", flexDirection: "column", alignItems: "center", width: 30 }}>
+              <div style={{ marginBottom: -6, height: 13 * 4, position: "relative" }}>
+                {agent && (
+                  <PixelCharacter
+                    agentRole={agent.role}
+                    companyId={agent.companyId}
+                    state="idle"
+                    className="char-idle"
+                    style={{ animationDelay: idleDelay(agent.companyId, agent.role) }}
+                  />
+                )}
+              </div>
+              {/* Chair seat */}
+              <div style={{ width: 22, height: 6, background: "#334155", border: "1px solid #475569", borderRadius: "3px 3px 0 0" }} />
+            </div>
+          );
+        })}
+      </div>
+      {/* Desk surface + leg */}
+      <div style={{ width: 64, height: 10, background: "#8a5a32", border: "1px solid #5b3a1f", borderRadius: 2 }} />
+      <div style={{ width: 10, height: 10, background: "#5b3a1f" }} />
+      <div style={{ marginTop: 4, display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center", maxWidth: 84 }}>
+        {seated.map((a) => (
+          <span key={`${a.companyId}-${a.role}`} style={{ fontSize: 8, color: "#94a3b8", fontFamily: "monospace", whiteSpace: "nowrap" }}>
+            {a.icon} {a.name}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function VendingMachine() {
   return (
     <div
@@ -586,8 +650,9 @@ function useRoamWalk(boundsRef: React.RefObject<HTMLDivElement | null>, seed: nu
   return walk;
 }
 
-// Total lounge seats: 2 at the meeting table + 3 on the couch.
-const LOUNGE_CAPACITY = 5;
+// Total lounge seats: 2 at the meeting table + 3 on the couch + 2 café desks
+// of 2 seats each.
+const LOUNGE_CAPACITY = 9;
 // The break corridor is just a quick vending-machine stop — only a handful
 // of agents linger there at once. Most resting agents spend their break in
 // the lounge instead (seated, or wandering its open floor).
@@ -759,9 +824,11 @@ function RestArea({ resting }: { resting: AgentDefinition[] }) {
             <div style={{ fontSize: 9, fontFamily: "monospace", color: "#5d749e" }}>{loungeCount} relaxing</div>
           </div>
 
-          <div style={{ position: "absolute", top: 62, left: "50%", transform: "translateX(-50%)", display: "flex", alignItems: "flex-end", gap: 36 }}>
+          <div style={{ position: "absolute", top: 62, left: "50%", transform: "translateX(-50%)", display: "flex", alignItems: "flex-end", gap: 30 }}>
             <MeetingNook seated={seated.slice(0, 2)} />
             <CouchNook seated={seated.slice(2, 5)} />
+            <CafeDesk seated={seated.slice(5, 7)} />
+            <CafeDesk seated={seated.slice(7, 9)} />
           </div>
 
           <div ref={loungeWalkZoneRef} style={{ position: "absolute", top: 170, left: 0, right: 0, bottom: 40 }}>
@@ -839,114 +906,80 @@ function RestArea({ resting }: { resting: AgentDefinition[] }) {
   );
 }
 
-function CompanySection({
-  company,
-  agents,
-  sectionY,
-  jobs,
-  isFirst,
-}: {
-  company: (typeof COMPANIES)[number];
-  agents: AgentDefinition[];
-  sectionY: number;
-  jobs: Job[];
-  isFirst: boolean;
-}) {
-  const decorOffset = isFirst ? DECOR_HEIGHT : 0;
-  const deskY = sectionY + 28 + decorOffset;
-  const floorHeight = sectionHeightFor(agents.length) + decorOffset;
+// Shared bank of hot desks along the left work area. Seats are filled by the
+// on-duty agents in order; any leftover seats render as "open desk".
+function HotDeskArea({ seats, jobs, height, occupied }: { seats: (AgentDefinition | null)[]; jobs: Job[]; height: number; occupied: number }) {
+  const rows = Math.ceil(seats.length / X_POSITIONS.length);
+  const deskY = 10 + HOTDESK_HEADER;
 
   return (
     <>
-      {/* Wood-plank floor for this company's work area */}
+      {/* Wood-plank floor for the shared work area */}
       <div
         style={{
           position: "absolute",
-          top: sectionY - 4,
+          top: 6,
           left: 0,
           width: COMPANY_AREA_WIDTH,
-          height: floorHeight + 4,
+          height: height - 12,
           backgroundColor: "#9c6b3e",
           backgroundImage: "repeating-linear-gradient(90deg, rgba(0,0,0,0.12) 0 1px, transparent 1px 40px)",
           zIndex: 0,
         }}
       />
 
-      {/* Section separator (not for first section) */}
-      {sectionY > 10 && (
+      {/* Supply-closet decor along the top wall */}
+      <div style={{ position: "absolute", top: 30, left: 250, display: "flex", alignItems: "flex-end", gap: 14 }}>
+        <Bookshelf />
+        <Bookshelf />
+        <CardboardBoxes />
+      </div>
+
+      {/* Hot-desk bank label */}
+      <div style={{ position: "absolute", top: 16, left: 15, display: "flex", alignItems: "center", gap: 6 }}>
+        <div style={{ width: 3, height: 12, background: "#f59e0b", borderRadius: 2 }} />
+        <span
+          style={{
+            fontSize: 10,
+            fontFamily: "monospace",
+            fontWeight: 700,
+            color: "#f59e0b",
+            letterSpacing: "0.12em",
+            textTransform: "uppercase",
+          }}>
+          Hot Desks
+        </span>
+        <span style={{ fontSize: 9, fontFamily: "monospace", color: "#475569", letterSpacing: "0.05em" }}>
+          · {occupied} of {seats.length} seats taken
+        </span>
+      </div>
+
+      {/* Row separators between seat rows */}
+      {Array.from({ length: rows - 1 }).map((_, r) => (
         <div
+          key={`sep-${r}`}
           style={{
             position: "absolute",
-            top: sectionY - 6,
+            top: deskY + (r + 1) * DESK_ROW_HEIGHT - 24,
             left: 12,
             width: COMPANY_AREA_WIDTH - 24,
             height: 1,
             background: "#1e293b",
           }}
         />
-      )}
+      ))}
 
-      {/* Supply-closet decor along the top wall (first section only) */}
-      {isFirst && (
-        <div style={{ position: "absolute", top: sectionY + 22, left: 220, display: "flex", alignItems: "flex-end", gap: 14 }}>
-          <Bookshelf />
-          <Bookshelf />
-          <CardboardBoxes />
-        </div>
-      )}
-
-      {/* Company label */}
-      <div
-        style={{
-          position: "absolute",
-          top: sectionY,
-          left: 15,
-          display: "flex",
-          alignItems: "center",
-          gap: 6,
-        }}>
-        <div
-          style={{
-            width: 3,
-            height: 12,
-            background: company.color,
-            borderRadius: 2,
-          }}
-        />
-        <span
-          style={{
-            fontSize: 10,
-            fontFamily: "monospace",
-            fontWeight: 700,
-            color: company.color,
-            letterSpacing: "0.12em",
-            textTransform: "uppercase",
-          }}>
-          {company.name}
-        </span>
-        <span
-          style={{
-            fontSize: 9,
-            fontFamily: "monospace",
-            color: "#475569",
-            letterSpacing: "0.05em",
-          }}>
-          · {company.tagline}
-        </span>
-      </div>
-
-      {/* Desk stations — wrap into additional rows past 5 agents */}
-      {agents.map((agent, index) => {
+      {/* Hot desks — wrap into additional rows past 5 seats */}
+      {seats.map((agent, index) => {
         const row = Math.floor(index / X_POSITIONS.length);
         const col = index % X_POSITIONS.length;
         return (
-          <DeskStation
-            key={agent.id}
+          <HotSeat
+            key={agent ? agent.id : `empty-${index}`}
             agent={agent}
             jobs={jobs}
             x={X_POSITIONS[col]}
             y={deskY + row * DESK_ROW_HEIGHT}
-            resting={agent.department !== "executive" && agentState(jobs, agent.companyId, agent.role) === "walking"}
           />
         );
       })}
@@ -955,18 +988,18 @@ function CompanySection({
 }
 
 export default function VirtualOffice({ jobs }: { jobs: Job[] }) {
-  const { agents, agentsByCompany } = useAgentsContext();
+  const { agents } = useAgentsContext();
   const resting = getRestingAgents(jobs, agents);
+  const onDuty = getOnDutyAgents(jobs, agents);
 
-  let cursorY = 10;
-  const sections = COMPANIES.map((company, index) => {
-    const companyAgents = agentsByCompany(company.id);
-    const sectionY = cursorY;
-    const isFirst = index === 0;
-    cursorY += sectionHeightFor(companyAgents.length) + (isFirst ? DECOR_HEIGHT : 0);
-    return { company, agents: companyAgents, sectionY, isFirst };
-  });
-  const officeHeight = cursorY + 30;
+  // Size the shared seat pool to hold everyone on duty plus a couple of spare
+  // seats, always at least MIN_SEAT_ROWS rows so the bank never looks empty.
+  const seatRows = Math.max(MIN_SEAT_ROWS, Math.ceil((onDuty.length + SPARE_SEATS) / X_POSITIONS.length));
+  const seatCount = seatRows * X_POSITIONS.length;
+  const seats: (AgentDefinition | null)[] = Array.from({ length: seatCount }, (_, i) => onDuty[i] ?? null);
+
+  const hotDeskHeight = 10 + HOTDESK_HEADER + seatRows * DESK_ROW_HEIGHT + 20;
+  const officeHeight = Math.max(hotDeskHeight, 620);
 
   return (
     <div
@@ -984,10 +1017,8 @@ export default function VirtualOffice({ jobs }: { jobs: Job[] }) {
         style={{ position: "absolute", inset: 0, border: "12px solid #1e293b", borderRadius: 6, pointerEvents: "none", zIndex: 2 }}
       />
 
-      {/* Company sections */}
-      {sections.map(({ company, agents, sectionY, isFirst }) => (
-        <CompanySection key={company.id} company={company} agents={agents} sectionY={sectionY} jobs={jobs} isFirst={isFirst} />
-      ))}
+      {/* Shared hot-desk bank */}
+      <HotDeskArea seats={seats} jobs={jobs} height={officeHeight} occupied={onDuty.length} />
 
       {/* Rest area, right side, connected to the workspace */}
       <RestArea resting={resting} />

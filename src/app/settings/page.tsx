@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { COMPANIES } from "@/lib/agents";
 import { Header } from "@/components/Header";
 import { CompanyWorkspaceCard } from "@/components/settings/CompanyWorkspaceCard";
+import { AutonomyCard } from "@/components/settings/AutonomyCard";
 import { SettingsInfoBox } from "@/components/settings/SettingsInfoBox";
 import { WorkspaceProfile, CompanySetting } from "@/components/settings/types";
 
@@ -163,6 +164,8 @@ export default function SettingsPage() {
 
       <main className="flex-1">
         <div className="max-w-7xl mx-auto px-6 py-12">
+          <AutonomyCard />
+
           <div className="space-y-6">
             {COMPANIES.map((company) => {
               const setting = edited.get(company.id);

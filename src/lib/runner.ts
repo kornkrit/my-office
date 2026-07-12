@@ -1,14 +1,21 @@
 import { existsSync } from "fs";
-import { query } from "@anthropic-ai/claude-agent-sdk";
+import { query, type Options } from "@anthropic-ai/claude-agent-sdk";
 import { getAgentByCompanyRole, getJob, updateJob, getWorkspaceForAgent } from "./db";
 import { advanceFeature } from "./featurePipeline";
 import { advanceDirective } from "./directivePipeline";
 import { advancePipeline } from "./pipelineEngine";
+import {
+  createSirikornToolServer,
+  SIRIKORN_SERVER_NAME,
+  SIRIKORN_TOOL_NAMES,
+  SIRIKORN_CHECKIN_TITLE,
+} from "./sirikornTools";
 
 if (!process.env.ANTHROPIC_API_KEY) {
-  console.warn(
-    "⚠️  ANTHROPIC_API_KEY is not set. Job execution will fail.\n" +
-    "Set the environment variable or add it to .env.local to enable the Agent SDK."
+  console.info(
+    "ℹ️  ANTHROPIC_API_KEY is not set — the Agent SDK will use your Claude CLI login " +
+    "(run `claude login` if jobs fail to authenticate).\n" +
+    "To use an API key instead, set ANTHROPIC_API_KEY or add it to .env.local."
   );
 }
 
@@ -53,17 +60,27 @@ export async function runJob(jobId: string): Promise<void> {
   let isError = false;
   let cancelled = false;
 
+  const options: Options = {
+    systemPrompt: agent.systemPrompt,
+    cwd,
+    abortController,
+    permissionMode: "bypassPermissions",
+  };
+
+  // Arm Sirikorn's autonomous check-in with her delegation tools. Scoping
+  // allowedTools to just these keeps her focused on delegating (and off this
+  // app's own filesystem, which is her cwd since the office has no repo).
+  if (job.title === SIRIKORN_CHECKIN_TITLE && agent.role === "sirikorn") {
+    options.mcpServers = { [SIRIKORN_SERVER_NAME]: createSirikornToolServer() };
+    options.allowedTools = SIRIKORN_TOOL_NAMES;
+  }
+
   try {
     runningControllers.set(jobId, abortController);
 
     for await (const event of query({
       prompt: job.prompt,
-      options: {
-        systemPrompt: agent.systemPrompt,
-        cwd,
-        abortController,
-        permissionMode: "bypassPermissions",
-      },
+      options,
     })) {
       if (abortController.signal.aborted) {
         cancelled = true;

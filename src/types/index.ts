@@ -116,6 +116,8 @@ export interface Directive {
   /** Sirikorn's final rollup job, created once all tasks reach a terminal state. */
   summaryJobId?: string;
   status: DirectiveStatus;
+  /** Human-readable explanation set when status is "failed" (e.g. why the plan produced no tasks). */
+  failureReason?: string;
   createdAt: string;
   updatedAt: string;
 }

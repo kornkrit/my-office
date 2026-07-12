@@ -368,13 +368,21 @@ export async function advancePipeline(jobId: string): Promise<void> {
       return;
     }
 
-    const now = new Date().toISOString();
     const planNodeId = node.id;
 
-    // Add task nodes
+    // Add task nodes (fan-out)
+    const taskNodeIds: string[] = [];
     for (let i = 0; i < tasks.length; i++) {
       const taskNode = buildDirectiveTaskNode(pipeline.id, i, planNodeId, tasks[i]);
       pipeline.nodes.push(taskNode);
+      taskNodeIds.push(taskNode.id);
+    }
+
+    // Add the synthesis node that fans the task results back in. It depends on
+    // every task node, so the generic dependency loop below materializes it only
+    // once all tasks reach a terminal state.
+    if (!pipeline.nodes.some((n) => n.role === "summary")) {
+      pipeline.nodes.push(buildDirectiveSummaryNode(pipeline.id, planNodeId, taskNodeIds));
     }
 
     // Create jobs for all task nodes
@@ -390,7 +398,7 @@ export async function advancePipeline(jobId: string): Promise<void> {
   }
 
   // Check if all dependencies of any node are satisfied to materialize it
-  const now = new Date().toISOString();
+  let materializedSummary = false;
   for (const readyNode of pipeline.nodes) {
     if (readyNode.jobId) continue; // Already has a job
     if (!readyNode.dependsOn.every((depId) => {
@@ -403,6 +411,7 @@ export async function advancePipeline(jobId: string): Promise<void> {
     createJob(readyJob);
     readyNode.jobId = readyJob.id;
     readyNode.status = "queued";
+    if (readyNode.role === "summary") materializedSummary = true;
   }
 
   // Check if the entire pipeline is done
@@ -410,6 +419,9 @@ export async function advancePipeline(jobId: string): Promise<void> {
   if (allTerminal) {
     const pipelineStatus = pipeline.nodes.every((n) => n.status === "completed") ? "completed" : "failed";
     updatePipeline(pipeline.id, { nodes: pipeline.nodes, status: pipelineStatus });
+  } else if (materializedSummary) {
+    // Tasks are all terminal and the synthesis job just went out — reflect that.
+    updatePipeline(pipeline.id, { nodes: pipeline.nodes, status: "synthesizing" });
   } else {
     updatePipeline(pipeline.id, { nodes: pipeline.nodes });
   }

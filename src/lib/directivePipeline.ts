@@ -92,22 +92,55 @@ function extractJsonArray(text: string): unknown {
 }
 
 // Parses Sirikorn's plan output into validated tasks, dropping any entry
-// that references a company/agent pair not actually on the roster.
-function parsePlan(output: string): DirectiveTask[] {
+// that references a company/agent pair not actually on the roster. Returns the
+// valid tasks plus a human-readable reason when the result is empty, so the
+// caller can surface *why* delegation didn't happen instead of failing silently.
+function parsePlan(output: string): { tasks: DirectiveTask[]; reason?: string } {
   const parsed = extractJsonArray(output);
-  if (!Array.isArray(parsed)) return [];
+  if (!Array.isArray(parsed)) {
+    return {
+      tasks: [],
+      reason:
+        "Sirikorn's plan wasn't valid JSON — no task array could be parsed from her output. See the Plan tab for what she actually returned.",
+    };
+  }
+  if (parsed.length === 0) {
+    return { tasks: [], reason: "Sirikorn returned an empty plan — no sub-tasks to delegate." };
+  }
 
   const validCompanyIds = new Set(COMPANIES.map((c) => c.id).filter((id) => id !== SIRIKORN_COMPANY));
   const tasks: DirectiveTask[] = [];
+  const dropped: string[] = [];
   for (const item of parsed) {
-    if (!item || typeof item !== "object") continue;
+    if (!item || typeof item !== "object") {
+      dropped.push("a non-object entry");
+      continue;
+    }
     const { companyId, agentRole, label, instructions } = item as Record<string, unknown>;
-    if (typeof companyId !== "string" || !validCompanyIds.has(companyId as CompanyId)) continue;
-    if (typeof agentRole !== "string" || !getAgentByCompanyRole(companyId, agentRole)) continue;
-    if (typeof label !== "string" || typeof instructions !== "string") continue;
+    if (typeof companyId !== "string" || !validCompanyIds.has(companyId as CompanyId)) {
+      dropped.push(`unknown company "${String(companyId)}"`);
+      continue;
+    }
+    if (typeof agentRole !== "string" || !getAgentByCompanyRole(companyId, agentRole)) {
+      dropped.push(`no agent "${String(agentRole)}" in company "${companyId}"`);
+      continue;
+    }
+    if (typeof label !== "string" || typeof instructions !== "string") {
+      dropped.push(`entry for ${companyId}/${agentRole} missing a label or instructions`);
+      continue;
+    }
     tasks.push({ id: uuid(), companyId: companyId as CompanyId, agentRole, label, instructions, status: "pending" });
   }
-  return tasks.slice(0, MAX_TASKS);
+
+  if (tasks.length === 0) {
+    return {
+      tasks,
+      reason: `Sirikorn's plan referenced only invalid assignments, so every task was dropped: ${dropped.join(
+        "; "
+      )}. Check that the companyId/agentRole pairs match agents on the Agents page.`,
+    };
+  }
+  return { tasks: tasks.slice(0, MAX_TASKS) };
 }
 
 export function startDirective(title: string, goal: string): Directive | { error: string } {
@@ -158,13 +191,16 @@ export async function advanceDirective(jobId: string): Promise<void> {
 
   if (job.directiveRole === "plan") {
     if (job.status !== "completed") {
-      updateDirective(directive.id, { status: "failed" });
+      updateDirective(directive.id, {
+        status: "failed",
+        failureReason: "Sirikorn's planning job failed before producing a plan. See the Plan tab for details.",
+      });
       return;
     }
 
-    const tasks = parsePlan(job.output);
+    const { tasks, reason } = parsePlan(job.output);
     if (tasks.length === 0) {
-      updateDirective(directive.id, { status: "failed" });
+      updateDirective(directive.id, { status: "failed", failureReason: reason });
       return;
     }
 

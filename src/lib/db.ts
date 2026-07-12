@@ -84,6 +84,15 @@ function migrateJobsDirectiveColumnsIfNeeded(database: Database.Database): void 
   }
 }
 
+function migrateDirectivesFailureReasonIfNeeded(database: Database.Database): void {
+  const columns = database
+    .prepare("PRAGMA table_info(directives)")
+    .all() as Array<{ name: string }>;
+  if (!columns.some((c) => c.name === "failureReason")) {
+    database.exec(`ALTER TABLE directives ADD COLUMN failureReason TEXT`);
+  }
+}
+
 function migrateJobsPipelineColumnsIfNeeded(database: Database.Database): void {
   const columns = database
     .prepare("PRAGMA table_info(jobs)")
@@ -244,10 +253,12 @@ function getDb(): Database.Database {
         tasksJson TEXT NOT NULL DEFAULT '[]',
         summaryJobId TEXT,
         status TEXT NOT NULL DEFAULT 'planning',
+        failureReason TEXT,
         createdAt TEXT NOT NULL,
         updatedAt TEXT NOT NULL
       )
     `);
+    migrateDirectivesFailureReasonIfNeeded(db);
 
     db.exec(`
       CREATE TABLE IF NOT EXISTS agents (
@@ -487,20 +498,25 @@ type DirectiveRow = Omit<Directive, "tasks"> & { tasksJson: string };
 // rowToFeature above — only the terminal completed/failed state is persisted
 // by advanceDirective, as a fallback if the job row is ever removed.
 function rowToDirective(row: DirectiveRow): Directive {
-  const { tasksJson, summaryJobId, ...rest } = row;
+  const { tasksJson, summaryJobId, failureReason, ...rest } = row;
   const tasks = (JSON.parse(tasksJson) as Directive["tasks"]).map((task) => {
     if (!task.jobId) return task;
     const job = getJob(task.jobId);
     return job ? { ...task, status: job.status } : task;
   });
-  return { ...rest, summaryJobId: summaryJobId ?? undefined, tasks };
+  return {
+    ...rest,
+    summaryJobId: summaryJobId ?? undefined,
+    failureReason: failureReason ?? undefined,
+    tasks,
+  };
 }
 
 export function createDirective(directive: Directive): Directive {
   const db = getDb();
   db.prepare(
-    `INSERT INTO directives (id, title, goal, planJobId, tasksJson, summaryJobId, status, createdAt, updatedAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO directives (id, title, goal, planJobId, tasksJson, summaryJobId, status, failureReason, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     directive.id,
     directive.title,
@@ -509,6 +525,7 @@ export function createDirective(directive: Directive): Directive {
     JSON.stringify(directive.tasks),
     directive.summaryJobId ?? null,
     directive.status,
+    directive.failureReason ?? null,
     directive.createdAt,
     directive.updatedAt
   );

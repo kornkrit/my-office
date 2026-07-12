@@ -63,6 +63,12 @@ export default function DirectiveCard({ directive, onDelete }: Props) {
               </span>
             </div>
             <p className="text-sm text-gray-400 whitespace-pre-wrap max-h-24 overflow-y-auto">{directive.goal}</p>
+            {directive.status === "failed" && directive.failureReason && (
+              <div className="mt-2 flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                <X size={13} className="mt-0.5 shrink-0" />
+                <span className="whitespace-pre-wrap">{directive.failureReason}</span>
+              </div>
+            )}
             <p className="text-xs text-gray-600 mt-1">{new Date(directive.createdAt).toLocaleString()}</p>
           </div>
           <button
